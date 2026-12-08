@@ -4,11 +4,22 @@ Python-style format specs and string templates, implemented as an [mq](https://g
 
 ## Installation
 
-Copy `fmt.mq` to your mq module directory, or place it anywhere and reference it with `-L`.
+### `mq module add` (recommended)
+
+Downloads the module and pins it in `mq.lock`. Saved modules are imported by name and need no `--allow-http-import`.
 
 ```sh
-cp fmt.mq ~/.local/mq/config/
+mq module add github.com/harehare/fmt.mq           # ./vendor/fmt.mq
+mq module add --global github.com/harehare/fmt.mq # ~/.config/mq/fmt.mq
 ```
+
+Pin to a specific release with `@vX.Y.Z`, then use `mq module update` to move to the latest tag.
+
+```sh
+mq module add github.com/harehare/fmt.mq@v0.1.0
+```
+
+After a fresh clone, restore pinned modules with `mq module install`.
 
 ### HTTP Import (no local installation needed)
 
@@ -18,7 +29,13 @@ HTTP imports are disabled by default; pass `--allow-http-import` to import direc
 mq --allow-http-import -I null 'import "github.com/harehare/fmt.mq" | fmt::spec(3.14159, ">8.2f")'
 ```
 
-Pin to a specific release with `@vX.Y.Z`.
+### Manual
+
+Copy `fmt.mq` to your mq module directory, or place it anywhere and reference it with `-L`.
+
+```sh
+cp fmt.mq ~/.config/mq/
+```
 
 ## Usage
 
