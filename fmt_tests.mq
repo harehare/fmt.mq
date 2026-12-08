@@ -1,0 +1,245 @@
+include "test"
+| include "fmt"
+|
+
+def _fails(f): try: do f() | false end catch: true end
+
+# -- align / fill / width --
+
+def test_align_right_default_for_numbers():
+  assert_eq(spec(3.14159, "8.2f"), "    3.14")
+end
+
+def test_align_left():
+  assert_eq(spec(3.14159, "<8.2f"), "3.14    ")
+end
+
+def test_align_center():
+  assert_eq(spec(3.14159, "^8.2f"), "  3.14  ")
+end
+
+def test_custom_fill_center():
+  assert_eq(spec(42, "*^9d"), "***42****")
+end
+
+def test_sign_aware_padding():
+  assert_eq(spec(-42, "=6d"), "-   42")
+end
+
+def test_zero_pad():
+  assert_eq(spec(42, "05d"), "00042")
+end
+
+def test_zero_pad_negative():
+  assert_eq(spec(-42, "05d"), "-0042")
+end
+
+def test_width_smaller_than_value():
+  assert_eq(spec(12345, "3d"), "12345")
+end
+
+# -- sign --
+
+def test_sign_plus():
+  assert_eq(spec(42, "+d"), "+42")
+end
+
+def test_sign_space():
+  assert_eq(spec(42, " d"), " 42")
+end
+
+def test_sign_negative():
+  assert_eq(spec(-42, "d"), "-42")
+end
+
+# -- integers --
+
+def test_grouping_comma():
+  assert_eq(spec(1234567, ",d"), "1,234,567")
+end
+
+def test_grouping_underscore():
+  assert_eq(spec(1234567, "_d"), "1_234_567")
+end
+
+def test_hex():
+  assert_eq(spec(255, "x"), "ff")
+end
+
+def test_hex_upper():
+  assert_eq(spec(255, "X"), "FF")
+end
+
+def test_hex_alt_zero_pad():
+  assert_eq(spec(255, "#06x"), "0x00ff")
+end
+
+def test_octal():
+  assert_eq(spec(8, "o"), "10")
+end
+
+def test_binary_alt():
+  assert_eq(spec(5, "#b"), "0b101")
+end
+
+def test_binary_underscore_groups_of_four():
+  assert_eq(spec(255, "_b"), "1111_1111")
+end
+
+def test_hex_negative():
+  assert_eq(spec(-255, "x"), "-ff")
+end
+
+# -- floats --
+
+def test_fixed_default_precision():
+  assert_eq(spec(1.5, "f"), "1.500000")
+end
+
+def test_fixed_zero_precision():
+  assert_eq(spec(2.7, ".0f"), "3")
+end
+
+def test_fixed_small_value_pads_leading_zero():
+  assert_eq(spec(0.05, ".2f"), "0.05")
+end
+
+def test_fixed_grouping():
+  assert_eq(spec(1234567.891, ",.2f"), "1,234,567.89")
+end
+
+def test_fixed_negative():
+  assert_eq(spec(-3.14159, ".2f"), "-3.14")
+end
+
+def test_exp():
+  assert_eq(spec(1234.5, "e"), "1.234500e+03")
+end
+
+def test_exp_upper():
+  assert_eq(spec(1234.5, "E"), "1.234500E+03")
+end
+
+def test_exp_negative_exponent():
+  assert_eq(spec(0.000123, ".2e"), "1.23e-04")
+end
+
+def test_exp_rounds_up_mantissa():
+  assert_eq(spec(999.9, ".2e"), "1.00e+03")
+end
+
+def test_exp_zero():
+  assert_eq(spec(0, "e"), "0.000000e+00")
+end
+
+def test_percent():
+  assert_eq(spec(0.256, ".1%"), "25.6%")
+end
+
+def test_nan_and_inf():
+  assert_eq([spec(nan(), "f"), spec(infinite(), "f"), spec(-1 * infinite(), "f")], ["nan", "inf", "-inf"])
+end
+
+# -- default type --
+
+def test_default_integer():
+  assert_eq(spec(42, ""), "42")
+end
+
+def test_default_float():
+  assert_eq(spec(3.5, ""), "3.5")
+end
+
+def test_default_grouping():
+  assert_eq(spec(1234567, ","), "1,234,567")
+end
+
+def test_default_bool():
+  assert_eq(spec(true, ">6"), "  true")
+end
+
+# -- strings --
+
+def test_string_default_left():
+  assert_eq(spec("abc", "5"), "abc  ")
+end
+
+def test_string_right():
+  assert_eq(spec("abc", ">5"), "  abc")
+end
+
+def test_string_precision_truncates():
+  assert_eq(spec("abcdef", ".3"), "abc")
+end
+
+def test_string_fill():
+  assert_eq(spec("abc", "-<5"), "abc--")
+end
+
+def test_string_wide_chars_count_as_one():
+  assert_eq(spec("日本", ">4"), "  日本")
+end
+
+# -- errors --
+
+def test_error_invalid_spec():
+  assert_true(_fails(fn(): spec(1, "zz");))
+end
+
+def test_error_d_with_float():
+  assert_true(_fails(fn(): spec(1.5, "d");))
+end
+
+def test_error_d_with_string():
+  assert_true(_fails(fn(): spec("a", "d");))
+end
+
+def test_error_s_with_number():
+  assert_true(_fails(fn(): spec(1, "s");))
+end
+
+def test_error_comma_with_hex():
+  assert_true(_fails(fn(): spec(255, ",x");))
+end
+
+# -- format --
+
+def test_format_auto_index():
+  assert_eq(format("{} and {}", ["a", "b"]), "a and b")
+end
+
+def test_format_manual_index():
+  assert_eq(format("{1}{0}{1}", ["a", "b"]), "bab")
+end
+
+def test_format_named():
+  assert_eq(format("{name}: {n:,}", {"name": "x", "n": 1234567}), "x: 1,234,567")
+end
+
+def test_format_with_specs():
+  assert_eq(format("{:>6.2f}|{:05d}", [3.14159, 42]), "  3.14|00042")
+end
+
+def test_format_escaped_braces():
+  assert_eq(format("{{}} {}", [1]), "{} 1")
+end
+
+def test_format_no_fields():
+  assert_eq(format("plain", []), "plain")
+end
+
+def test_format_spec_fill_colon():
+  assert_eq(format("{::>5}", ["a"]), "::::a")
+end
+
+def test_format_error_missing_index():
+  assert_true(_fails(fn(): format("{} {}", [1]);))
+end
+
+def test_format_error_missing_name():
+  assert_true(_fails(fn(): format("{x}", {"y": 1});))
+end
+
+def test_format_error_name_with_array():
+  assert_true(_fails(fn(): format("{x}", [1]);))
+end

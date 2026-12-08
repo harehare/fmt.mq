@@ -1,0 +1,226 @@
+# fmt: Python-style format specs and string templates.
+# spec grammar: [[fill]align][sign][#][0][width][,|_][.precision][type]
+
+def _fmt_re():
+  "^(?:(?<fill>.)?(?<align>[<>^=]))?(?<sign>[-+ ])?(?<alt>#)?(?<zero>0)?(?<width>[0-9]+)?(?<group>[,_])?(?:\\.(?<prec>[0-9]+))?(?<type>[sdfFeExXob%])?$"
+end
+
+def _fmt_opt(p, key, dflt):
+  let v = get(p, key)
+  | if (is_none(v)): dflt else: v
+end
+
+def _fmt_parse(s):
+  if (is_regex_match(s, _fmt_re())):
+    capture(s, _fmt_re())
+  else:
+    error("fmt: invalid format spec: '" + s + "'")
+end
+
+def _fmt_digit(i): slice("0123456789abcdef", i, i + 1) end
+
+def _fmt_zpad(text, n):
+  if (len(text) >= n): text else: repeat("0", n - len(text)) + text
+end
+
+def _fmt_base(n, base):
+  if (n < base):
+    _fmt_digit(n)
+  else:
+    do
+      let q = floor(n / base)
+      | _fmt_base(q, base) + _fmt_digit(n - q * base)
+    end
+end
+
+def _fmt_group(digits, sep, size):
+  let n = len(digits)
+  | if (sep == "" || n <= size):
+      digits
+    else:
+      _fmt_group(slice(digits, 0, n - size), sep, size) + sep + slice(digits, n - size, n)
+end
+
+def _fmt_int_digits(a):
+  let d = to_string(a)
+  | if (contains(d, "e")): error("fmt: integer too large: " + d) else: d
+end
+
+def _fmt_fixed(a, prec, sep):
+  let digits = _fmt_int_digits(round(a * pow(10, prec)))
+  | let padded = _fmt_zpad(digits, prec + 1)
+  | let n = len(padded)
+  | let int_part = _fmt_group(slice(padded, 0, n - prec), sep, 3)
+  | if (prec == 0): int_part else: int_part + "." + slice(padded, n - prec, n)
+end
+
+def _fmt_exp(a, prec, upper):
+  let scale = pow(10, prec)
+  | let e0 = if (a == 0): 0 else: floor(log10(a))
+  | let s0 = round(a / pow(10, e0) * scale)
+  | let adj = if (a == 0 || (s0 >= scale && s0 < scale * 10)):
+      [s0, e0]
+    elif (s0 >= scale * 10):
+      [round(s0 / 10), e0 + 1]
+    else:
+      [round(a / pow(10, e0 - 1) * scale), e0 - 1]
+  | let digits = _fmt_zpad(to_string(adj[0]), prec + 1)
+  | let mant = if (prec == 0): slice(digits, 0, 1) else: slice(digits, 0, 1) + "." + slice(digits, 1, prec + 1)
+  | let e = adj[1]
+  | let text = mant + "e" + (if (e < 0): "-" else: "+") + _fmt_zpad(to_string(abs(e)), 2)
+  | if (upper): upcase(text) else: text
+end
+
+def _fmt_require_int(a, t):
+  if (floor(a) != a): error("fmt: '" + t + "' requires an integer, got " + to_string(a)) else: a
+end
+
+# Returns [sign, prefix, body] for a finite number.
+def _fmt_finite(a, p, t, sep):
+  let prec = _fmt_opt(p, "prec", None)
+  | let alt = !is_none(get(p, "alt"))
+  | if (t == ""):
+      do
+        if (!is_none(prec)): error("fmt: precision requires a type for numbers") else: None
+        | let text = to_string(a)
+        | let dot = index(text, ".")
+        | if (contains(text, "e") || is_none(dot) || dot < 0):
+            ["", "", if (contains(text, "e")): text else: _fmt_group(text, sep, 3)]
+          else:
+            ["", "", _fmt_group(slice(text, 0, dot), sep, 3) + slice(text, dot, len(text))]
+      end
+    elif (t == "d"):
+      do
+        if (!is_none(prec)): error("fmt: precision not allowed with 'd'") else: None
+        | ["", "", _fmt_group(_fmt_int_digits(_fmt_require_int(a, t)), sep, 3)]
+      end
+    elif (t == "f" || t == "F"):
+      ["", "", _fmt_fixed(a, if (is_none(prec)): 6 else: to_number(prec), sep)]
+    elif (t == "%"):
+      ["", "", _fmt_fixed(a * 100, if (is_none(prec)): 6 else: to_number(prec), sep) + "%"]
+    elif (t == "e" || t == "E"):
+      ["", "", _fmt_exp(a, if (is_none(prec)): 6 else: to_number(prec), t == "E")]
+    else:
+      do
+        let base = if (t == "o"): 8 elif (t == "b"): 2 else: 16
+        | if (sep == ","): error("fmt: ',' not allowed with '" + t + "'") else: None
+        | if (!is_none(prec)): error("fmt: precision not allowed with '" + t + "'") else: None
+        | let digits = _fmt_base(_fmt_require_int(a, t), base)
+        | let body = _fmt_group(digits, sep, 4)
+        | let prefix = if (alt): (if (t == "o"): "0o" elif (t == "b"): "0b" else: "0" + t) else: ""
+        | ["", prefix, if (t == "X"): upcase(body) else: body]
+      end
+end
+
+# Returns [sign, prefix, body] for a number.
+def _fmt_number(value, p, t):
+  let sg = get(p, "sign")
+  | let sign = if (is_nan(value)): "" elif (value < 0): "-" elif (sg == "+"): "+" elif (sg == " "): " " else: ""
+  | if (is_nan(value)):
+      ["", "", "nan"]
+    elif (is_infinite(value)):
+      [sign, "", "inf"]
+    else:
+      do
+        let r = _fmt_finite(abs(value), p, t, _fmt_opt(p, "group", ""))
+        | [sign, r[1], r[2]]
+      end
+end
+
+def _fmt_pad(sign, prefix, body, p, numeric):
+  let width = to_number(_fmt_opt(p, "width", "0"))
+  | let zero = !is_none(get(p, "zero"))
+  | let fill0 = _fmt_opt(p, "fill", "")
+  | let align0 = _fmt_opt(p, "align", "")
+  | let fill = if (fill0 != ""): fill0 elif (zero): "0" else: " "
+  | let align = if (align0 != ""): align0 elif (zero && numeric): "=" elif (numeric): ">" else: "<"
+  | let head = sign + prefix
+  | let total = width - grapheme_len(head + body)
+  | if (total <= 0):
+      head + body
+    elif (align == "<"):
+      head + body + repeat(fill, total)
+    elif (align == ">"):
+      repeat(fill, total) + head + body
+    elif (align == "^"):
+      do
+        let l = floor(total / 2)
+        | repeat(fill, l) + head + body + repeat(fill, total - l)
+      end
+    else:
+      head + repeat(fill, total) + body
+end
+
+# Formats `value` with a Python-style format spec.
+#
+# ```mq
+# fmt::spec(3.14159, ">8.2f")  #=> "    3.14"
+# fmt::spec(255, "#06x")       #=> "0x00ff"
+# ```
+def spec(value, s):
+  let p = _fmt_parse(s)
+  | let t = _fmt_opt(p, "type", "")
+  | if (is_number(value)):
+      do
+        if (t == "s"): error("fmt: 's' requires a string") else: None
+        | let r = _fmt_number(value, p, t)
+        | _fmt_pad(r[0], r[1], r[2], p, true)
+      end
+    else:
+      do
+        if (t != "" && t != "s"): error("fmt: '" + t + "' requires a number") else: None
+        | if (!is_none(get(p, "sign")) || !is_none(get(p, "alt")) || !is_none(get(p, "group"))):
+            error("fmt: sign, '#' and grouping are not allowed for non-numbers")
+          else:
+            None
+        | if (_fmt_opt(p, "align", "") == "="): error("fmt: '=' alignment requires a number") else: None
+        | let text = if (is_string(value)): value else: to_string(value)
+        | let prec = _fmt_opt(p, "prec", None)
+        | _fmt_pad("", "", if (is_none(prec)): text else: slice(text, 0, to_number(prec)), p, false)
+      end
+end
+
+def _fmt_lookup(args, key):
+  let is_index = is_regex_match(key, "^[0-9]+$")
+  | if (is_array(args)):
+      if (!is_index):
+        error("fmt: field '" + key + "' needs a dict argument")
+      elif (to_number(key) >= len(args)):
+        error("fmt: no argument at index " + key)
+      else:
+        args[to_number(key)]
+    elif (is_dict(args)):
+      if (is_index || !contains(keys(args), key)):
+        error("fmt: no argument named '" + key + "'")
+      else:
+        args[key]
+    else:
+      error("fmt: args must be an array or a dict")
+end
+
+# Expands `{}`, `{0}` or `{name}` fields, each with an optional `:spec`.
+# `{{` and `}}` are literal braces. `args` is an array (positional) or a dict (named).
+#
+# ```mq
+# fmt::format("{:>6.2f}|{:05d}", [3.14159, 42])  #=> "  3.14|00042"
+# fmt::format("{name}: {n:,}", {"name": "x", "n": 1234567})  #=> "x: 1,234,567"
+# ```
+def format(template, args):
+  var idx = 0
+  | regex_replace(template, "\\{\\{|\\}\\}|\\{[^{}]*\\}", ->(m):
+      let tok = m["match"]
+      | if (tok == "{{"):
+          "{"
+        elif (tok == "}}"):
+          "}"
+        else:
+          do
+            let inner = slice(tok, 1, len(tok) - 1)
+            | let c = index(inner, ":")
+            | let name = if (is_none(c) || c < 0): inner else: slice(inner, 0, c)
+            | let s = if (is_none(c) || c < 0): "" else: slice(inner, c + 1, len(inner))
+            | let key = if (name == ""): do let k = idx | idx = idx + 1 | to_string(k) end else: name
+            | spec(_fmt_lookup(args, key), s)
+          end;
+    )
+end
